@@ -333,6 +333,24 @@ pub fn render_v2_cs(
     out[base + 2] = c.z;
 }
 
+#[spirv(compute(threads(8, 8)))]
+pub fn render_deferred_cs(
+    #[spirv(global_invocation_id)] id: UVec3,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 0)] params: &RenderParams,
+    #[spirv(storage_buffer, descriptor_set = 0, binding = 1)] out: &mut [f32],
+) {
+    let x = id.x;
+    let y = id.y;
+    if x >= params.width || y >= params.height {
+        return;
+    }
+    let c = gpu_shared::render_pixel_deferred(x, y, params);
+    let base = ((y * params.width + x) * 3) as usize;
+    out[base] = c.x;
+    out[base + 1] = c.y;
+    out[base + 2] = c.z;
+}
+
 #[spirv(compute(threads(16, 16)))]
 pub fn matmul_unchecked_cs(
     #[spirv(global_invocation_id)] id: UVec3,

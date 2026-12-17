@@ -3,8 +3,8 @@
 ## 2026-12-17 re-run: rust-gpu 0.11.0, wgpu/naga 31.0.1, Linux
 
 RTX 5070 Ti (idle card, pinned with `WGPU_ADAPTER_INDEX`) · NVIDIA 620.85.02 · CachyOS.
-Same harness, scene and correctness gates as the June run below; all arms verified. Three
-full runs agreed within 0.002 ms; medians of 30 from the third run, as committed in
+Same harness, scene and correctness gates as the June run below; all arms verified. Four
+full runs agreed within 0.002 ms; medians of 30 from the last run, as committed in
 `bench-results.json`.
 
 | workload | rustgpu-spv | rustgpu-naga | rustgpu-naga-unchk | hand-wgsl | hand-wgsl-unchk |
@@ -14,6 +14,7 @@ full runs agreed within 0.002 ms; medians of 30 from the third run, as committed
 | matmul_unchecked | 0.627 | 1.456 | 1.360 | — | — |
 | render, 800×450@32 | 0.872 | 1.037 | 0.843 | 0.366 | 0.350 |
 | render_v2 | 0.863 | 1.145 | 0.856 | — | — |
+| render_deferred | 0.550 | 0.658 | 0.505 | — | — |
 
 (ms.) Saturation sweep (`--saturate`): render at 1280×720 holds 11.9k Mray/s for
 rustgpu-spv vs 24.0k for hand-wgsl from 32 to 512 spp (2.0×); matmul checked and unchecked
@@ -28,6 +29,15 @@ What changed since June:
   rust-gpu all changed together, so this run doesn't attribute the shift to any one of them.
 - **On the naga path, `get_unchecked` gains almost nothing** (1.456 ms, vs 1.608 checked),
   even with naga's runtime checks off (1.360 ms).
+
+**`render_deferred`** is the same tracer with the sphere loop keeping only
+`(closest_t, closest_i)` live and computing the hit afterwards. Its CPU output is
+bit-identical to `render_pixel` (unit test). It is 37% faster than `render_cs` here
+(0.550 vs 0.871 ms) and cuts NVIDIA's register count from 60 to 40. The gap to
+hand-WGSL drops from 2.4× to 1.5×. Measured by `tools/ash-bench` (raw Vulkan, 8
+dispatches per timestamp pair) on the same idle card, the gain is 20% (1.129 →
+0.902 ms). The two harnesses differ in absolute time; both agree on the direction.
+The saturation sweep does not yet include this arm on an idle card.
 
 Not re-measured: the browser timings and the CPU/WASM demo rows below.
 

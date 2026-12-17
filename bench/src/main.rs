@@ -97,7 +97,7 @@ fn main() {
 
     let mut results = Vec::new();
 
-    for workload in ["collatz", "matmul", "matmul_unchecked", "render", "render_v2"] {
+    for workload in ["collatz", "matmul", "matmul_unchecked", "render", "render_v2", "render_deferred"] {
         // hand-WGSL module is per-workload; experiment workloads (B3) have no
         // hand twin — they compare rust-gpu variants against each other.
         // Built both checked and unchecked so the floor naga can reach is visible.
@@ -220,18 +220,19 @@ fn saturate(ctx: &Ctx, arms: &[(&str, wgpu::ShaderModule, f64)], wgsl_dir: &std:
     // --- render (the tracer): samples sweep at 1280x720; work = ray-samples ---
     println!("\n=== render saturation @ 1280x720 — throughput (Mraysamples/s, higher better) ===");
     let (h_chk, h_unchk) = &hand["render"];
-    let render_arms: [(&str, &wgpu::ShaderModule); 5] = [
-        ("rustgpu-spv", spv),
-        ("rustgpu-naga", naga),
-        ("rustgpu-naga-unchk", nunchk),
-        ("hand-wgsl", h_chk),
-        ("hand-wgsl-unchk", h_unchk),
+    let render_arms: [(&str, &wgpu::ShaderModule, &str); 6] = [
+        ("rustgpu-spv", spv, "render_cs"),
+        ("rustgpu-deferred", spv, "render_deferred_cs"),
+        ("rustgpu-naga", naga, "render_cs"),
+        ("rustgpu-naga-unchk", nunchk, "render_cs"),
+        ("hand-wgsl", h_chk, "render_cs"),
+        ("hand-wgsl-unchk", h_unchk, "render_cs"),
     ];
     for samples in [32u32, 128, 512] {
         let r = RenderParams { width: 1280, height: 720, samples, seed: 7 };
         let rays = (r.width as f64) * (r.height as f64) * (r.samples as f64);
-        for (name, module) in render_arms {
-            let spec = render_spec(ctx, "render_cs", r);
+        for (name, module, entry) in render_arms {
+            let spec = render_spec(ctx, entry, r);
             match time_pipeline(ctx, &spec, module) {
                 Ok(s) => println!(
                     "  spp {samples:4}  {name:18} {:8.3} ms  {:9.1} Mray/s",
@@ -330,6 +331,7 @@ fn base_spec(ctx: &Ctx, workload: &str) -> Bufs {
         "matmul_unchecked" => matmul_spec(ctx, "matmul_unchecked_cs", MATMUL_N),
         "render" => render_spec(ctx, "render_cs", RENDER),
         "render_v2" => render_spec(ctx, "render_v2_cs", RENDER),
+        "render_deferred" => render_spec(ctx, "render_deferred_cs", RENDER),
         _ => unreachable!(),
     }
 }

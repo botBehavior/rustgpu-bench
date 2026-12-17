@@ -38,12 +38,15 @@ sizes, same buffers, correctness-gated, timestamp-queried, independently cross-c
 | matmul, 1024³ | 1.392 ms | 1.608 ms | 1.360 ms | 0.627 ms |
 | matmul, `get_unchecked` | 0.627 ms | 1.456 ms | — | — |
 | path tracer, 800×450 @ 32 spp | 0.872 ms | 1.037 ms | **0.366 ms** | 0.350 ms |
+| path tracer, restructured (`render_deferred`) | 0.550 ms | 0.658 ms | — | — |
 
 Summary: collatz and matmul are at parity. Checked rust-gpu matmul is within 2.5% of
 hand-WGSL, and `get_unchecked` rust-gpu equals hand-WGSL with runtime checks off. The path
 tracer is **2.4× behind** at this size and **2.0× behind** at full occupancy
 (`bench -- --saturate`, 1280×720 up to 512 spp). The June write-up attributed the gap to
-codegen shape; see [ANALYSIS.md](ANALYSIS.md). Full data: `bench-results.json`.
+codegen shape; see [ANALYSIS.md](ANALYSIS.md). Keeping only `(closest_t, closest_i)` live in
+the sphere loop (`render_deferred`, bit-identical output on CPU) makes the same tracer 37%
+faster and narrows the gap to 1.5×. Full data: `bench-results.json`.
 
 ## Layout
 
@@ -55,6 +58,8 @@ runner-cpu/    rayon reference renderer (the correctness oracle)
 runner-native/ wgpu host: GPU-vs-CPU verification (passthrough and naga paths)
 runner-web/    wasm32 CPU arm (raw C ABI, no wasm-bindgen)
 gpu-host/      host helpers for the wgpu runners: passthrough loading, adapter selection
+tools/         spirv-stats (per-entry opcode/CFG counts, `--json`), ash-bench (raw-Vulkan
+               timing + driver register counts), gallery-render, diff-fuzz, ppm2png
 bench/         the benchmark harness (timestamp queries + wall-clock cross-check)
 web/           the browser demo page (WebGPU + WASM toggle)
 ```

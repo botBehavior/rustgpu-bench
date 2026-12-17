@@ -1,0 +1,12 @@
+[package]
+name = "ash-bench"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow = "1"
+ash = "0.38"
+clap = { version = "4", features = ["derive"] }
+rspirv = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
