@@ -7,9 +7,8 @@ edition = "2021"
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-spirv-std = "=0.10.0-alpha.1"
+spirv-std = "=0.11.0"
 gpu-shared = { path = "../shared" }
 gpu-shader-lib = { path = "../shaderlib" }
-# spirv-std declares open-ended `glam >= 0.30.8`; 0.31+ breaks its imports.
-# Pin to the 0.30 line the 0.10.0-alpha.1 release was tested against.
-glam = { version = ">=0.30.8, <0.31", default-features = false, features = ["libm"] }
+# Must match the glam spirv-std 0.11 enables by default (feature `glam_0_34`).
+glam = { version = "0.34", default-features = false, features = ["libm"] }

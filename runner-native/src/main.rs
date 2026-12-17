@@ -44,13 +44,7 @@ struct Gpu {
 impl Gpu {
     async fn new(spv_bytes: &[u8], force_naga: bool) -> Self {
         let instance = wgpu::Instance::default();
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                ..Default::default()
-            })
-            .await
-            .expect("no GPU adapter found");
+        let adapter = gpu_host::adapter::pick(&instance).await;
         let info = adapter.get_info();
         println!("adapter: {} ({:?})", info.name, info.backend);
 
@@ -73,13 +67,7 @@ impl Gpu {
 
         let module = if passthrough {
             println!("shader path: SPIR-V passthrough");
-            unsafe {
-                device.create_shader_module_passthrough(wgpu::ShaderModuleDescriptorPassthrough {
-                    label: Some("kernels"),
-                    spirv: Some(wgpu::util::make_spirv_raw(spv_bytes)),
-                    ..Default::default()
-                })
-            }
+            unsafe { gpu_host::passthrough::create(&device, Some("kernels"), spv_bytes) }
         } else {
             println!("shader path: naga SPIR-V frontend");
             device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -195,7 +183,7 @@ impl Gpu {
         self.device
             .poll(wgpu::PollType::wait_indefinitely())
             .expect("poll failed");
-        let out = slice.get_mapped_range().to_vec();
+        let out = slice.get_mapped_range().expect("map range").to_vec();
         readback.unmap();
         out
     }
@@ -420,7 +408,7 @@ fn run_sim_verify(gpu: &Gpu) -> bool {
         gpu.device
             .poll(wgpu::PollType::wait_indefinitely())
             .expect("poll");
-        let v = bytemuck::cast_slice(&slice.get_mapped_range()).to_vec();
+        let v = bytemuck::cast_slice(&slice.get_mapped_range().expect("map range")).to_vec();
         staging.unmap();
         v
     };

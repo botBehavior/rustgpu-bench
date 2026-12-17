@@ -421,7 +421,7 @@ fn dispatch(ctx: &GpuCtx, module: &wgpu::ShaderModule, inputs: &[(u32, u32)]) ->
     let slice = staging.slice(..);
     slice.map_async(wgpu::MapMode::Read, |r| r.expect("map"));
     ctx.device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
-    let v = bytemuck::cast_slice(&slice.get_mapped_range()).to_vec();
+    let v = bytemuck::cast_slice(&slice.get_mapped_range().expect("map range")).to_vec();
     staging.unmap();
     v
 }
@@ -434,13 +434,7 @@ struct GpuCtx {
 
 async fn init_gpu() -> GpuCtx {
     let instance = wgpu::Instance::default();
-    let adapter = instance
-        .request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            ..Default::default()
-        })
-        .await
-        .expect("no adapter");
+    let adapter = gpu_host::adapter::pick(&instance).await;
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: None,
@@ -454,14 +448,7 @@ async fn init_gpu() -> GpuCtx {
 
 fn run_gpu(ctx: &GpuCtx, spv: &[u8], inputs: &[(u32, u32)], passthrough: bool) -> Vec<u32> {
     let module = if passthrough {
-        unsafe {
-            ctx.device
-                .create_shader_module_passthrough(wgpu::ShaderModuleDescriptorPassthrough {
-                    label: None,
-                    spirv: Some(wgpu::util::make_spirv_raw(spv)),
-                    ..Default::default()
-                })
-        }
+        unsafe { gpu_host::passthrough::create(&ctx.device, None, spv) }
     } else {
         ctx.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
@@ -543,7 +530,7 @@ fn run_gpu(ctx: &GpuCtx, spv: &[u8], inputs: &[(u32, u32)], passthrough: bool) -
     let slice = staging.slice(..);
     slice.map_async(wgpu::MapMode::Read, |r| r.expect("map"));
     ctx.device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
-    let v = bytemuck::cast_slice(&slice.get_mapped_range()).to_vec();
+    let v = bytemuck::cast_slice(&slice.get_mapped_range().expect("map range")).to_vec();
     staging.unmap();
     v
 }

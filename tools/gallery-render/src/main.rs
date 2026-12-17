@@ -99,13 +99,7 @@ fn bgl_entry(binding: u32, writable: bool) -> wgpu::BindGroupLayoutEntry {
 
 async fn init() -> (wgpu::Device, wgpu::Queue, wgpu::ShaderModule) {
     let instance = wgpu::Instance::default();
-    let adapter = instance
-        .request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            ..Default::default()
-        })
-        .await
-        .expect("no adapter");
+    let adapter = gpu_host::adapter::pick(&instance).await;
     let passthrough = adapter
         .features()
         .contains(wgpu::Features::PASSTHROUGH_SHADERS);
@@ -127,13 +121,7 @@ async fn init() -> (wgpu::Device, wgpu::Queue, wgpu::ShaderModule) {
     )
     .expect("run cargo gpu build first");
     let module = if passthrough {
-        unsafe {
-            device.create_shader_module_passthrough(wgpu::ShaderModuleDescriptorPassthrough {
-                label: Some("gallery"),
-                spirv: Some(wgpu::util::make_spirv_raw(&spv)),
-                ..Default::default()
-            })
-        }
+        unsafe { gpu_host::passthrough::create(&device, Some("gallery"), &spv) }
     } else {
         device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("gallery"),
@@ -190,7 +178,7 @@ fn render(
     device
         .poll(wgpu::PollType::wait_indefinitely())
         .expect("poll");
-    let v = bytemuck::cast_slice(&slice.get_mapped_range()).to_vec();
+    let v = bytemuck::cast_slice(&slice.get_mapped_range().expect("map range")).to_vec();
     staging.unmap();
     v
 }

@@ -40,6 +40,8 @@ struct Ctx {
     queue: wgpu::Queue,
     ts_period_ns: f32,
     adapter_name: String,
+    /// Driver name + version as reported by the adapter, recorded with the results.
+    driver: String,
 }
 
 fn main() {
@@ -54,15 +56,8 @@ fn main() {
     let arms: Vec<(&str, wgpu::ShaderModule, f64)> = vec![
         {
             let t = Instant::now();
-            let m = unsafe {
-                ctx.device.create_shader_module_passthrough(
-                    wgpu::ShaderModuleDescriptorPassthrough {
-                        label: Some("rustgpu-spv"),
-                        spirv: Some(wgpu::util::make_spirv_raw(&spv)),
-                        ..Default::default()
-                    },
-                )
-            };
+            let m =
+                unsafe { gpu_host::passthrough::create(&ctx.device, Some("rustgpu-spv"), &spv) };
             ("rustgpu-spv", m, t.elapsed().as_secs_f64() * 1e3)
         },
         {
@@ -159,8 +154,13 @@ fn main() {
     }
 
     let json = format!(
-        "{{\n  \"adapter\": \"{}\",\n  \"versions\": {{\"rust-gpu\": \"0.10.0-alpha.1\", \"toolchain\": \"nightly-2026-04-11\", \"wgpu\": \"29.0.3\", \"naga\": \"29.0.3\"}},\n  \"config\": {{\"warmup\": {WARMUP}, \"runs\": {RUNS}, \"collatz_len\": {COLLATZ_LEN}, \"matmul_n\": {MATMUL_N}, \"render\": \"{}x{}@{}spp\"}},\n  \"results\": [\n    {}\n  ]\n}}\n",
+        "{{\n  \"adapter\": \"{}\",\n  \"driver\": \"{}\",\n  \"os\": \"{}\",\n  \"versions\": {{\"rust-gpu\": \"{}\", \"wgpu\": \"{}\", \"naga\": \"{}\"}},\n  \"config\": {{\"warmup\": {WARMUP}, \"runs\": {RUNS}, \"collatz_len\": {COLLATZ_LEN}, \"matmul_n\": {MATMUL_N}, \"render\": \"{}x{}@{}spp\"}},\n  \"results\": [\n    {}\n  ]\n}}\n",
         ctx.adapter_name,
+        ctx.driver,
+        std::env::consts::OS,
+        locked_version("spirv-std"),
+        locked_version("wgpu"),
+        locked_version("naga"),
         RENDER.width,
         RENDER.height,
         RENDER.samples,
@@ -172,6 +172,19 @@ fn main() {
         .write_all(json.as_bytes())
         .unwrap();
     println!("wrote {}", out.display());
+}
+
+/// Version of `name` as resolved in the workspace Cargo.lock, so the results file
+/// records what actually ran instead of a hand-maintained string. rust-gpu's
+/// version is spirv-std's; each rust-gpu release pins its own nightly.
+fn locked_version(name: &str) -> String {
+    let lock = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../Cargo.lock");
+    let text = std::fs::read_to_string(&lock).unwrap_or_default();
+    let needle = format!("name = \"{name}\"\nversion = \"");
+    text.find(&needle)
+        .and_then(|i| text[i + needle.len()..].split('"').next())
+        .unwrap_or("unknown")
+        .to_string()
 }
 
 /// Throughput sweep: grow the problem until the GPU saturates, report work/time
@@ -257,13 +270,7 @@ fn saturate(ctx: &Ctx, arms: &[(&str, wgpu::ShaderModule, f64)], wgsl_dir: &std:
 
 async fn init() -> Ctx {
     let instance = wgpu::Instance::default();
-    let adapter = instance
-        .request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            ..Default::default()
-        })
-        .await
-        .expect("no adapter");
+    let adapter = gpu_host::adapter::pick(&instance).await;
     let info = adapter.get_info();
     let need = wgpu::Features::TIMESTAMP_QUERY | wgpu::Features::PASSTHROUGH_SHADERS;
     assert!(
@@ -284,6 +291,7 @@ async fn init() -> Ctx {
         queue,
         ts_period_ns,
         adapter_name: format!("{} ({:?})", info.name, info.backend),
+        driver: format!("{} {}", info.driver, info.driver_info),
     }
 }
 
@@ -433,7 +441,7 @@ fn time_pipeline(ctx: &Ctx, spec: &Bufs, module: &wgpu::ShaderModule) -> Result<
         ctx.device
             .poll(wgpu::PollType::wait_indefinitely())
             .map_err(|e| format!("poll: {e}"))?;
-        let raw = slice.get_mapped_range().to_vec();
+        let raw = slice.get_mapped_range().expect("map range").to_vec();
         query_read.unmap();
         let ts: &[u64] = bytemuck::cast_slice(&raw);
         let ms = (ts[1].wrapping_sub(ts[0])) as f64 * ctx.ts_period_ns as f64 / 1.0e6;
@@ -498,7 +506,7 @@ fn read_buffer(ctx: &Ctx, buf: &wgpu::Buffer, size: u64) -> Vec<u8> {
     ctx.device
         .poll(wgpu::PollType::wait_indefinitely())
         .expect("poll");
-    let v = slice.get_mapped_range().to_vec();
+    let v = slice.get_mapped_range().expect("map range").to_vec();
     staging.unmap();
     v
 }

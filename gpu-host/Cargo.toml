@@ -1,0 +1,8 @@
+[package]
+name = "gpu-host"
+version = "0.1.0"
+edition = "2021"
+description = "Host-side helpers shared by the runners: SPIR-V passthrough loading and adapter selection"
+
+[dependencies]
+wgpu = { version = "31", features = ["spirv"] }

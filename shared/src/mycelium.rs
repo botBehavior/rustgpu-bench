@@ -179,6 +179,22 @@ pub fn spawn_scatter(i: u32, p: &Params) -> Tip {
     }
 }
 
+/// Combined steering signal at one sensor (`off` radians from the heading):
+/// nutrient, minus a penalty for rival-colony biomass.
+///
+/// This was a closure inside `grow_tip`. It is a free function because rust-gpu
+/// 0.11 lowers a capturing closure to a struct of Function-storage pointers,
+/// which logical-addressing SPIR-V forbids: strict `spirv-val` rejects it and so
+/// does naga 31 (rust-gpu's own check passes it with `--relax-logical-pointer`).
+#[inline]
+fn sense(tip: &Tip, off: f32, my_sign: f32, nutrient: &[f32], biomass: &[f32], p: &Params) -> f32 {
+    let a = tip.heading + off;
+    let i = index(tip.x + a.cos() * p.sensor_dist, tip.y + a.sin() * p.sensor_dist, p) as usize;
+    let b = biomass[i];
+    let rival = if b * my_sign < 0.0 { -b * my_sign } else { 0.0 };
+    nutrient[i] - p.rival_avoid * rival
+}
+
 /// One growth step for one (live) tip. Chemotropic steer toward nutrient, forage,
 /// then — if the network can supply the build cost — advance, deposit, and decide
 /// branch/anastomosis. Growth is **resource-limited**: a tip extends only when its
@@ -200,17 +216,10 @@ pub fn grow_tip(
     // combined signal. Single-colony fields have no rivals, so this reduces to
     // plain nutrient chemotropism.
     let my_sign = if tip.colony < 0.5 { 1.0 } else { -1.0 };
-    let sig = |off: f32| -> f32 {
-        let a = tip.heading + off;
-        let i = index(tip.x + a.cos() * p.sensor_dist, tip.y + a.sin() * p.sensor_dist, p) as usize;
-        let b = biomass[i];
-        let rival = if b * my_sign < 0.0 { -b * my_sign } else { 0.0 };
-        nutrient[i] - p.rival_avoid * rival
-    };
     // steer toward the strongest combined signal ahead (Jones rule)
-    let l = sig(p.sensor_angle);
-    let c = sig(0.0);
-    let r = sig(-p.sensor_angle);
+    let l = sense(tip, p.sensor_angle, my_sign, nutrient, biomass, p);
+    let c = sense(tip, 0.0, my_sign, nutrient, biomass, p);
+    let r = sense(tip, -p.sensor_angle, my_sign, nutrient, biomass, p);
     let mut h = tip.heading;
     if c > l && c > r {
         // strongest ahead: hold

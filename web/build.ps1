@@ -7,8 +7,9 @@ $gpuDir = Split-Path $PSScriptRoot -Parent
 cargo build -p runner-web --target wasm32-unknown-unknown --release --manifest-path "$gpuDir\Cargo.toml"
 Copy-Item "$gpuDir\target\wasm32-unknown-unknown\release\runner_web.wasm" "$PSScriptRoot\runner_web.wasm" -Force
 
-# 2. GPU arm: shared kernel -> SPIR-V (wgsl-constrained) -> WGSL text via naga
+# 2. GPU arm: shared kernel -> WGSL. With the spirv-unknown-naga-wgsl target,
+#    cargo-gpu 0.11 runs the naga conversion itself and writes gpu_shaders.wgsl.
 cargo gpu build --shader-crate "$gpuDir\shaders" --output-dir "$gpuDir\shaders\wgsl" --target spirv-unknown-naga-wgsl --auto-install-rust-toolchain
-naga "$gpuDir\shaders\wgsl\gpu_shaders.spv" "$PSScriptRoot\kernels.wgsl"
+Copy-Item "$gpuDir\shaders\wgsl\gpu_shaders.wgsl" "$PSScriptRoot\kernels.wgsl" -Force
 
 Write-Host "web build done -> $PSScriptRoot"

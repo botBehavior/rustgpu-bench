@@ -1,5 +1,38 @@
 # One Rust function, four targets — demo + first published rust-gpu vs hand-WGSL benchmark
 
+## 2026-12-17 re-run: rust-gpu 0.11.0, wgpu/naga 31.0.1, Linux
+
+RTX 5070 Ti (idle card, pinned with `WGPU_ADAPTER_INDEX`) · NVIDIA 620.85.02 · CachyOS.
+Same harness, scene and correctness gates as the June run below; all arms verified. Three
+full runs agreed within 0.002 ms; medians of 30 from the third run, as committed in
+`bench-results.json`.
+
+| workload | rustgpu-spv | rustgpu-naga | rustgpu-naga-unchk | hand-wgsl | hand-wgsl-unchk |
+|---|---|---|---|---|---|
+| collatz, 1M | 0.177 | 0.310 | 0.204 | 0.175 | 0.174 |
+| matmul, 1024³ | 1.392 | 1.608 | 1.483 | 1.360 | 0.627 |
+| matmul_unchecked | 0.627 | 1.456 | 1.360 | — | — |
+| render, 800×450@32 | 0.872 | 1.037 | 0.843 | 0.366 | 0.350 |
+| render_v2 | 0.863 | 1.145 | 0.856 | — | — |
+
+(ms.) Saturation sweep (`--saturate`): render at 1280×720 holds 11.9k Mray/s for
+rustgpu-spv vs 24.0k for hand-wgsl from 32 to 512 spp (2.0×); matmul checked and unchecked
+stay at parity with their hand-WGSL counterparts at N = 512, 1024, 2048.
+
+What changed since June:
+- **Matmul is at parity.** The June "2.1× faster than hand-WGSL" for `get_unchecked`
+  compared unchecked Rust against checked WGSL. Against hand-WGSL with runtime checks off,
+  the two are equal (0.627 vs 0.627 ms).
+- **The path tracer gap widened to 2.0–2.4×**, mostly because hand-WGSL got faster
+  (0.598 → 0.366 ms). rust-gpu also improved (1.098 → 0.872 ms). OS, driver, wgpu and
+  rust-gpu all changed together, so this run doesn't attribute the shift to any one of them.
+- **On the naga path, `get_unchecked` gains almost nothing** (1.456 ms, vs 1.608 checked),
+  even with naga's runtime checks off (1.360 ms).
+
+Not re-measured: the browser timings and the CPU/WASM demo rows below.
+
+## 2026-06-10 run (original)
+
 2026-06-10 · RTX 5070 Ti (driver 32.0.15.9649) · Windows 11 · rust-gpu **v0.10.0-alpha.1**
 (nightly-2026-04-11) · wgpu/naga **29.0.3** · stable rustc 1.93.1 for all CPU/WASM arms
 
@@ -78,6 +111,8 @@ single-thread WASM (937 ms @ 8 spp, same run): **~260×**. That's the whole pitc
 table: the same function, and you choose the hardware.
 
 ## Reproduce
+
+Current instructions are in the README. The June run used:
 
 ```powershell
 cargo install --locked --git https://github.com/Rust-GPU/rust-gpu cargo-gpu  # NOT crates.io (stub!)

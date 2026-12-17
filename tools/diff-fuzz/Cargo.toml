@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-wgpu = { version = "29", features = ["spirv"] }
+gpu-host = { path = "../../gpu-host" }
+wgpu = { version = "31", features = ["spirv"] }
 pollster = "0.4"
 bytemuck = "1"

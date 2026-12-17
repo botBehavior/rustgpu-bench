@@ -5,6 +5,9 @@ the hand twin (`naga shaders-wgsl/render.wgsl hand-render.spv`), three controlle
 experiments added to the bench (`matmul_unchecked`, `render_v2`, qptr build). All numbers
 RTX 5070 Ti, medians of 30, timestamp queries, wall-clock cross-checked.
 
+> **2026-12-17:** on rust-gpu 0.11 / wgpu 31 / Linux the gap is 2.4× at 800×450 and 2.0×
+> at saturation (RESULTS.md). The analysis below is from the June run and was not redone.
+
 ## Verdicts on the original hypotheses
 
 ### ❌ REFUTED: "software libm transcendentals"

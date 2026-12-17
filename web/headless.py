@@ -68,10 +68,17 @@ def main():
             chrome = c
             break
     if not chrome:
-        print("no Chrome/Edge found")
+        import shutil
+        for c in ("google-chrome-stable", "google-chrome", "chromium", "chromium-browser", "brave"):
+            if shutil.which(c):
+                chrome = shutil.which(c)
+                break
+    if not chrome:
+        print("no Chromium-family browser found")
         return 2
 
-    prof = os.path.join(os.environ.get("TEMP", "."), "cgpu_headless")
+    import tempfile
+    prof = os.path.join(tempfile.gettempdir(), "cgpu_headless")
     shot = os.path.join(WEB, "_shot.png")
     args = [
         chrome, "--headless=new", "--enable-unsafe-webgpu",

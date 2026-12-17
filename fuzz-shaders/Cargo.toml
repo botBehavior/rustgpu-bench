@@ -7,4 +7,4 @@ edition = "2021"
 crate-type = ["rlib", "cdylib"]
 
 [dependencies]
-spirv-std = "=0.10.0-alpha.1"
+spirv-std = "=0.11.0"

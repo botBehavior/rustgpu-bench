@@ -9,8 +9,8 @@ license = "MIT OR Apache-2.0"
 unexpected_cfgs = { level = "allow", check-cfg = ['cfg(target_arch, values("spirv"))'] }
 
 [target.'cfg(target_arch = "spirv")'.dependencies]
-spirv-std = "=0.10.0-alpha.1"
-glam = { version = ">=0.30.8, <0.31", default-features = false, features = ["libm"] }
+spirv-std = "=0.11.0"
+glam = { version = "0.34", default-features = false, features = ["libm"] }
 
 [target.'cfg(not(target_arch = "spirv"))'.dependencies]
-glam = { version = ">=0.30.8, <0.31", features = ["std"] }
+glam = { version = "0.34", features = ["std"] }

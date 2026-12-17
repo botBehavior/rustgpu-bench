@@ -29,14 +29,7 @@ fn main() {
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../shaders/spv/gpu_shaders.spv"),
     )
     .expect("run `cargo gpu build --target spirv-unknown-vulkan` first (-> gpu/shaders/spv)");
-    let module = unsafe {
-        ctx.device
-            .create_shader_module_passthrough(wgpu::ShaderModuleDescriptorPassthrough {
-                label: Some("mycelium-spv"),
-                spirv: Some(wgpu::util::make_spirv_raw(&spv)),
-                ..Default::default()
-            })
-    };
+    let module = unsafe { gpu_host::passthrough::create(&ctx.device, Some("mycelium-spv"), &spv) };
 
     let mut ok = true;
     ok &= transport_gate(&ctx, &module);
@@ -195,13 +188,7 @@ fn grow_gate(ctx: &Ctx, module: &wgpu::ShaderModule) -> bool {
 
 async fn init() -> Ctx {
     let instance = wgpu::Instance::default();
-    let adapter = instance
-        .request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            ..Default::default()
-        })
-        .await
-        .expect("no adapter");
+    let adapter = gpu_host::adapter::pick(&instance).await;
     let need = wgpu::Features::PASSTHROUGH_SHADERS;
     assert!(
         adapter.features().contains(need),
@@ -319,7 +306,7 @@ fn read_f32(ctx: &Ctx, buf: &wgpu::Buffer, n: usize) -> Vec<f32> {
     ctx.device
         .poll(wgpu::PollType::wait_indefinitely())
         .expect("poll");
-    let bytes = slice.get_mapped_range().to_vec();
+    let bytes = slice.get_mapped_range().expect("map range").to_vec();
     staging.unmap();
     bytes
         .chunks_exact(4)

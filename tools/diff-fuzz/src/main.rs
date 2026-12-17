@@ -1111,13 +1111,7 @@ struct GpuCtx {
 
 async fn init_gpu() -> GpuCtx {
     let instance = wgpu::Instance::default();
-    let adapter = instance
-        .request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            ..Default::default()
-        })
-        .await
-        .expect("no adapter");
+    let adapter = gpu_host::adapter::pick(&instance).await;
     let passthrough = std::env::var("DIFF_FUZZ_NAGA").is_err()
         && adapter
             .features()
@@ -1147,14 +1141,7 @@ async fn init_gpu() -> GpuCtx {
 
 fn run_gpu(ctx: &GpuCtx, spv: &[u8], seed: u32, n_fns: u32) -> Vec<u32> {
     let module = if ctx.passthrough {
-        unsafe {
-            ctx.device
-                .create_shader_module_passthrough(wgpu::ShaderModuleDescriptorPassthrough {
-                    label: None,
-                    spirv: Some(wgpu::util::make_spirv_raw(spv)),
-                    ..Default::default()
-                })
-        }
+        unsafe { gpu_host::passthrough::create(&ctx.device, None, spv) }
     } else {
         ctx.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
@@ -1247,7 +1234,7 @@ fn run_gpu(ctx: &GpuCtx, spv: &[u8], seed: u32, n_fns: u32) -> Vec<u32> {
     ctx.device
         .poll(wgpu::PollType::wait_indefinitely())
         .expect("poll");
-    let v = bytemuck::cast_slice(&slice.get_mapped_range()).to_vec();
+    let v = bytemuck::cast_slice(&slice.get_mapped_range().expect("map range")).to_vec();
     staging.unmap();
     v
 }

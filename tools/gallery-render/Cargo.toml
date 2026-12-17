@@ -4,9 +4,10 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+gpu-host = { path = "../../gpu-host" }
 gpu-shader-lib = { path = "../../shaderlib" }
-glam = { version = ">=0.30.8, <0.31" }
-wgpu = { version = "29", features = ["spirv"] }
+glam = { version = "0.34" }
+wgpu = { version = "31", features = ["spirv"] }
 pollster = "0.4"
 bytemuck = "1"
 png = "0.18"
