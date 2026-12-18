@@ -2,6 +2,7 @@
 name = "gpu-shared"
 version = "0.1.0"
 edition = "2021"
+license = "MIT"
 
 [lints.rust]
 unexpected_cfgs = { level = "allow", check-cfg = ['cfg(target_arch, values("spirv"))'] }

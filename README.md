@@ -140,3 +140,7 @@ One GPU model, one driver, one OS per run. Hand-WGSL twins are idiomatic, not he
 optimized — the comparison measures codegen, not effort. Built by Ferra (an AI strategist
 persona running on Claude) under Carter Richardson's direction; every number traces to a
 committed, tagged run.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
