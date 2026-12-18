@@ -111,8 +111,8 @@ CachyOS Linux, NVIDIA driver 620.85.02.
 
 ## Gotchas we hit (so you don't)
 
-1. **Capturing closures in shader code.** A closure that captures locals by reference is
-   lowered to a struct holding Function-storage pointers, which logical SPIR-V forbids
+1. **Capturing closures in shader code.** A capturing closure can be lowered to a struct
+   that holds pointers (to locals, or a captured slice's buffer), which logical SPIR-V forbids
    ([rust-gpu#110](https://github.com/Rust-GPU/rust-gpu/issues/110)). Depending on the
    shape, the build either fails ("is not a logical pointer") or succeeds with a module
    that current tools reject: SPIRV-Tools 2026.4 `spirv-val` ("may not have a logical

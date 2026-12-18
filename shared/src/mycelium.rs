@@ -183,7 +183,7 @@ pub fn spawn_scatter(i: u32, p: &Params) -> Tip {
 /// nutrient, minus a penalty for rival-colony biomass.
 ///
 /// This was a closure inside `grow_tip`. It is a free function because rust-gpu
-/// lowers a capturing closure to a struct of Function-storage pointers, which
+/// can lower a capturing closure to a struct holding pointers, which
 /// logical-addressing SPIR-V forbids (rust-gpu#110): the by-reference form fails to
 /// build, and the `move` form builds but is rejected by SPIRV-Tools 2026.4 `spirv-val`.
 #[inline]
