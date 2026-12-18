@@ -111,11 +111,14 @@ CachyOS Linux, NVIDIA driver 620.85.02.
 
 ## Gotchas we hit (so you don't)
 
-1. **Capturing closures in shader code (rust-gpu 0.11).** A closure that captures locals
-   by reference is lowered to a struct of Function-storage pointers. rust-gpu's own
-   validation accepts it (it runs `spirv-val --relax-logical-pointer`), but strict
-   `spirv-val` and naga 31 reject the module. Use a plain function
-   (see `mycelium::sense`). 0.10.0-alpha.1 compiled the same closure fine.
+1. **Capturing closures in shader code.** A closure that captures locals by reference is
+   lowered to a struct holding Function-storage pointers, which logical SPIR-V forbids
+   ([rust-gpu#110](https://github.com/Rust-GPU/rust-gpu/issues/110)). Depending on the
+   shape, the build either fails ("is not a logical pointer") or succeeds with a module
+   that current tools reject: SPIRV-Tools 2026.4 `spirv-val` ("may not have a logical
+   pointer operand") and naga. rust-gpu's built-in validator is SPIRV-Tools 2025.3, which
+   predates that check. Both 0.10.0-alpha.1 and 0.11.0 behave this way. Use a plain
+   function (see `mycelium::sense`).
 2. **wgpu 31 passthrough needs `entry_points`.** The names you list are the only ones a
    pipeline may use. `gpu-host::passthrough::create` reads them from the module's
    `OpEntryPoint`s.

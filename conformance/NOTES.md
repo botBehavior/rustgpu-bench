@@ -19,6 +19,11 @@ is the cross-backend verifier built to do that isolation.
 
 ## Finding 1 — NVIDIA Vulkan driver miscompile of a nested select (NOT rust-gpu)
 
+> **Update 2026-12-17:** does not reproduce on Linux, NVIDIA 620.85.02, wgpu/naga 31.0.1,
+> RTX 5070 Ti: `repro control` returns the correct `[0, 2, 100]`. Either the driver was
+> fixed or naga 31 emits different SPIR-V for the WGSL; not re-checked on Windows. Not
+> reported.
+
 A wrong runtime value (not an ICE). Minimal trigger, isolated 2026-06-10:
 
 ```rust

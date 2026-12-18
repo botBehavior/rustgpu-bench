@@ -183,9 +183,9 @@ pub fn spawn_scatter(i: u32, p: &Params) -> Tip {
 /// nutrient, minus a penalty for rival-colony biomass.
 ///
 /// This was a closure inside `grow_tip`. It is a free function because rust-gpu
-/// 0.11 lowers a capturing closure to a struct of Function-storage pointers,
-/// which logical-addressing SPIR-V forbids: strict `spirv-val` rejects it and so
-/// does naga 31 (rust-gpu's own check passes it with `--relax-logical-pointer`).
+/// lowers a capturing closure to a struct of Function-storage pointers, which
+/// logical-addressing SPIR-V forbids (rust-gpu#110): the by-reference form fails to
+/// build, and the `move` form builds but is rejected by SPIRV-Tools 2026.4 `spirv-val`.
 #[inline]
 fn sense(tip: &Tip, off: f32, my_sign: f32, nutrient: &[f32], biomass: &[f32], p: &Params) -> f32 {
     let a = tip.heading + off;
