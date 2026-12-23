@@ -47,7 +47,8 @@ enum Cmd {
         /// Legacy shorthand: optional hex-encoded bytes to initialize the UBO
         #[arg(long)]
         ubo_hex: Option<String>,
-        /// Initialize any buffer binding index with hex bytes: `<idx>:<hex>` (repeatable)
+        /// Initialize any buffer or image binding: `<idx>:<hex>` or `<idx>:@<file>` (repeatable).
+        /// Bindings without one are zero-filled.
         #[arg(long = "init")]
         inits: Vec<String>,
         /// Allocate extra device-addressable BDA storage buffers (bytes, comma-separated)
@@ -128,6 +129,8 @@ struct BenchReport {
     batch_ms_max: f64,
     batch_ms_mean: f64,
     batch_ms_rsd_pct: f64,
+    wall_ms_min: f64,
+    wall_ms_median: f64,
     per_dispatch_ms_median: f64,
 }
 
@@ -178,7 +181,7 @@ fn main() -> Result<()> {
             for item in &inits {
                 let (idx_s, hex_s) = item
                     .split_once(':')
-                    .ok_or_else(|| anyhow!("--init must be <idx>:<hex>"))?;
+                    .ok_or_else(|| anyhow!("--init must be <idx>:<hex> or <idx>:@<file>"))?;
                 init_map.push((idx_s.parse()?, decode_hex(hex_s)?));
             }
             let bda_sizes: Vec<u64> = match bda_buffers.as_deref() {
@@ -486,12 +489,14 @@ fn run_bench(
         memories.push(m);
     }
 
+    // Undefined memory is not an input: every buffer is device-local and written in full.
+    let mut uploads: Vec<(vk::Buffer, Vec<u8>)> = Vec::new();
     for (idx, spec) in specs.iter().enumerate() {
         match *spec {
             BindingSpec::Storage(sz) | BindingSpec::Uniform(sz) => {
                 let is_bda_root = use_bda && idx == bda_target;
                 let init_bytes = inits.iter().rfind(|(i, _)| *i == idx).map(|(_, b)| b.as_slice());
-                let host_vis = init_bytes.is_some() || is_bda_root;
+                let host_vis = is_bda_root;
                 let flags = if host_vis {
                     vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT
                 } else {
@@ -499,11 +504,11 @@ fn run_bench(
                 };
                 let (usage, dty) = match spec {
                     BindingSpec::Storage(_) => (
-                        vk::BufferUsageFlags::STORAGE_BUFFER,
+                        vk::BufferUsageFlags::STORAGE_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
                         vk::DescriptorType::STORAGE_BUFFER,
                     ),
                     BindingSpec::Uniform(_) => (
-                        vk::BufferUsageFlags::UNIFORM_BUFFER,
+                        vk::BufferUsageFlags::UNIFORM_BUFFER | vk::BufferUsageFlags::TRANSFER_DST,
                         vk::DescriptorType::UNIFORM_BUFFER,
                     ),
                     _ => unreachable!(),
@@ -524,16 +529,17 @@ fn run_bench(
                         std::ptr::copy_nonoverlapping(payload.as_ptr(), ptr, payload.len());
                         device.unmap_memory(m);
                     }
-                } else if let Some(bytes) = init_bytes {
+                } else {
+                    if init_bytes.is_none() && matches!(spec, BindingSpec::Uniform(_)) {
+                        eprintln!("warning: uniform buffer at binding {idx} has no --init and is all zeros; a shader that reads a count from it may return early");
+                    }
+                    let bytes = init_bytes.unwrap_or(&[]);
                     if bytes.len() as u64 > sz {
                         return Err(anyhow!("init ({} B) exceeds binding {idx} ({sz})", bytes.len()));
                     }
-                    unsafe {
-                        let ptr = device.map_memory(m, 0, sz, vk::MemoryMapFlags::empty())? as *mut u8;
-                        std::ptr::write_bytes(ptr, 0, sz as usize);
-                        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr, bytes.len());
-                        device.unmap_memory(m);
-                    }
+                    let mut full = vec![0u8; sz as usize];
+                    full[..bytes.len()].copy_from_slice(bytes);
+                    uploads.push((b, full));
                 }
                 buffers.push((idx, b, sz, dty));
                 memories.push(m);
@@ -614,6 +620,26 @@ fn run_bench(
     let cmd = unsafe { device.allocate_command_buffers(&cb_alloc)?[0] };
     let fence = unsafe { device.create_fence(&vk::FenceCreateInfo::default(), None)? };
 
+    for (buf, data) in &uploads {
+        let n = data.len() as u64;
+        let (sb, sm) = create_buffer_with_flags(&device, &mem_props, n, vk::BufferUsageFlags::TRANSFER_SRC, vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT, false)?;
+        unsafe {
+            let ptr = device.map_memory(sm, 0, n, vk::MemoryMapFlags::empty())? as *mut u8;
+            std::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len());
+            device.unmap_memory(sm);
+            device.begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT))?;
+            device.cmd_copy_buffer(cmd, sb, *buf, &[vk::BufferCopy::default().size(n)]);
+            device.cmd_pipeline_barrier(cmd, vk::PipelineStageFlags::TRANSFER, vk::PipelineStageFlags::COMPUTE_SHADER, vk::DependencyFlags::empty(),
+                &[vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::TRANSFER_WRITE).dst_access_mask(vk::AccessFlags::SHADER_READ | vk::AccessFlags::SHADER_WRITE | vk::AccessFlags::UNIFORM_READ)], &[], &[]);
+            device.end_command_buffer(cmd)?;
+            device.queue_submit(queue, &[vk::SubmitInfo::default().command_buffers(&[cmd])], fence)?;
+            device.wait_for_fences(&[fence], true, u64::MAX)?;
+            device.reset_fences(&[fence])?;
+            device.destroy_buffer(sb, None);
+            device.free_memory(sm, None);
+        }
+    }
+
     // Transition storage images to GENERAL once before warmup/runs
     if !images.is_empty() {
         unsafe {
@@ -655,6 +681,18 @@ fn run_bench(
         }
     }
 
+    // Image contents: zero-filled unless --init gives texels.
+    for (idx, img, _) in &images {
+        let BindingSpec::StorageImage(w, h) = specs[*idx] else { unreachable!() };
+        let mut full = vec![0u8; (w * h * 4) as usize];
+        if let Some((_, b)) = inits.iter().rfind(|(i, _)| i == idx) {
+            if b.len() > full.len() { return Err(anyhow!("init ({} B) exceeds image binding {idx}", b.len())); }
+            full[..b.len()].copy_from_slice(b);
+        }
+        upload_image(&device, &mem_props, queue, cmd, fence, *img, w, h, &full)?;
+    }
+
+    let mut wall_ms = Vec::with_capacity(runs);
     let mut samples_ms = Vec::with_capacity(runs);
     let push_zeros = vec![0u8; push_bytes as usize];
     for iter in 0..(warmup + runs) {
@@ -685,7 +723,12 @@ fn run_bench(
                     &push_zeros,
                 );
             }
-            device.cmd_write_timestamp(cmd, vk::PipelineStageFlags::COMPUTE_SHADER, qpool, 0);
+            let all = [vk::MemoryBarrier::default()
+                .src_access_mask(vk::AccessFlags::MEMORY_WRITE)
+                .dst_access_mask(vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE)];
+            let full = |c| device.cmd_pipeline_barrier(c, vk::PipelineStageFlags::ALL_COMMANDS, vk::PipelineStageFlags::ALL_COMMANDS, vk::DependencyFlags::empty(), &all, &[], &[]);
+            full(cmd);
+            device.cmd_write_timestamp(cmd, vk::PipelineStageFlags::BOTTOM_OF_PIPE, qpool, 0);
             for b in 0..batches {
                 device.cmd_dispatch(cmd, dispatch[0], dispatch[1], dispatch[2]);
                 if b + 1 < batches {
@@ -703,12 +746,16 @@ fn run_bench(
                     );
                 }
             }
-            device.cmd_write_timestamp(cmd, vk::PipelineStageFlags::COMPUTE_SHADER, qpool, 1);
+            // Without this barrier the end timestamp can land before the last dispatch finishes.
+            full(cmd);
+            device.cmd_write_timestamp(cmd, vk::PipelineStageFlags::BOTTOM_OF_PIPE, qpool, 1);
             device.end_command_buffer(cmd)?;
             let cmds = [cmd];
             let submit = [vk::SubmitInfo::default().command_buffers(&cmds)];
+            let t0 = std::time::Instant::now();
             device.queue_submit(queue, &submit, fence)?;
             device.wait_for_fences(&[fence], true, u64::MAX)?;
+            let wall = t0.elapsed().as_secs_f64() * 1e3;
 
             if iter >= warmup {
                 let mut ts = [0u64; 2];
@@ -721,10 +768,12 @@ fn run_bench(
                 let ticks = ts[1].saturating_sub(ts[0]) as f64;
                 let ms = ticks * (dev_info.timestamp_period_ns as f64) / 1e6;
                 samples_ms.push(ms);
+                wall_ms.push(wall);
             }
         }
     }
 
+    wall_ms.sort_by(|a, b| a.total_cmp(b));
     samples_ms.sort_by(|a, b| a.total_cmp(b));
     let n = samples_ms.len();
     let median = samples_ms[n / 2];
@@ -754,6 +803,8 @@ fn run_bench(
         batch_ms_max: samples_ms[n - 1],
         batch_ms_mean: mean,
         batch_ms_rsd_pct: rsd_pct,
+        wall_ms_min: wall_ms[0],
+        wall_ms_median: wall_ms[wall_ms.len() / 2],
         per_dispatch_ms_median: median / (batches as f64),
     };
     println!("{}", serde_json::to_string_pretty(&report)?);
@@ -784,6 +835,9 @@ fn run_bench(
 
 fn decode_hex(s: &str) -> Result<Vec<u8>> {
     let s = s.trim();
+    if let Some(path) = s.strip_prefix('@') {
+        return Ok(std::fs::read(path)?);
+    }
     if s.len() % 2 != 0 {
         return Err(anyhow!("odd hex length"));
     }
@@ -828,6 +882,35 @@ fn create_buffer_with_flags(
     Ok((buf, mem))
 }
 
+#[allow(clippy::too_many_arguments)]
+fn upload_image(device: &ash::Device, mem_props: &vk::PhysicalDeviceMemoryProperties, queue: vk::Queue, cmd: vk::CommandBuffer,
+    fence: vk::Fence, img: vk::Image, w: u32, h: u32, data: &[u8]) -> Result<()> {
+    let n = data.len() as u64;
+    let (sb, sm) = create_buffer_with_flags(device, mem_props, n, vk::BufferUsageFlags::TRANSFER_SRC,
+        vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT, false)?;
+    let region = [vk::BufferImageCopy::default()
+        .image_subresource(vk::ImageSubresourceLayers { aspect_mask: vk::ImageAspectFlags::COLOR, mip_level: 0, base_array_layer: 0, layer_count: 1 })
+        .image_extent(vk::Extent3D { width: w, height: h, depth: 1 })];
+    unsafe {
+        let ptr = device.map_memory(sm, 0, n, vk::MemoryMapFlags::empty())? as *mut u8;
+        std::ptr::copy_nonoverlapping(data.as_ptr(), ptr, data.len());
+        device.reset_fences(&[fence])?;
+        device.begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default().flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT))?;
+        let all = [vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::MEMORY_WRITE).dst_access_mask(vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE)];
+        let bar = || device.cmd_pipeline_barrier(cmd, vk::PipelineStageFlags::ALL_COMMANDS, vk::PipelineStageFlags::ALL_COMMANDS | vk::PipelineStageFlags::HOST, vk::DependencyFlags::empty(), &all, &[], &[]);
+        bar();
+        device.cmd_copy_buffer_to_image(cmd, sb, img, vk::ImageLayout::GENERAL, &region);
+        bar();
+        device.end_command_buffer(cmd)?;
+        device.queue_submit(queue, &[vk::SubmitInfo::default().command_buffers(&[cmd])], fence)?;
+        device.wait_for_fences(&[fence], true, u64::MAX)?;
+        device.unmap_memory(sm);
+        device.destroy_buffer(sb, None);
+        device.free_memory(sm, None);
+    }
+    Ok(())
+}
+
 fn create_storage_image(
     device: &ash::Device,
     mem_props: &vk::PhysicalDeviceMemoryProperties,
@@ -842,7 +925,7 @@ fn create_storage_image(
         .array_layers(1)
         .samples(vk::SampleCountFlags::TYPE_1)
         .tiling(vk::ImageTiling::OPTIMAL)
-        .usage(vk::ImageUsageFlags::STORAGE)
+        .usage(vk::ImageUsageFlags::STORAGE | vk::ImageUsageFlags::TRANSFER_DST)
         .sharing_mode(vk::SharingMode::EXCLUSIVE)
         .initial_layout(vk::ImageLayout::UNDEFINED);
     let img = unsafe { device.create_image(&info, None)? };
